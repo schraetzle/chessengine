@@ -1,6 +1,6 @@
 fn main() {
     const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-    let mut board: Board = Board::new();
+    let mut board = Board::new();
     board.from_fen(START_FEN);
     board.print_board();
 }
@@ -69,27 +69,32 @@ impl Board {
         }
     }
 
-    pub fn is_square_free(&self, square: (usize, usize), col: bool) -> bool {
+    fn is_square_free(&self, square: (usize, usize)) -> bool {
+        self.board[square.0][square.1].is_none()
+    }
+
+    fn is_enemy_on_square(&self, square: (usize, usize), col: bool) -> bool {
         if let Some(piece) = self.board[square.0][square.1] {
             return piece.color != col;
         }
-        true
+        false
     }
 
-    pub fn move_piece(&mut self, from: (usize, usize), to: (usize, usize)) {
-        if let Some(piece) = self.board[from.0][from.1] {
-            self.board[to.0][to.1] = Some(piece);
-        }
-        self.board[from.0][from.1] = None;
-    }
-
-    pub fn in_board(&self, square: (isize, isize)) -> bool {
+    fn in_board(&self, square: (isize, isize)) -> bool {
         square.0 < 8 && square.1 < 8 && square.0 >= 0 && square.1 >= 0
     }
 
-    pub fn generate_sliding_moves(&self, start_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
-        if let Some(start_piece) = self.board[start_square.0][start_square.1] {
-            let my_col: bool = start_piece.color;
+    fn add_move_to_moves(&self, moves: &mut Vec<[(usize, usize); 2]>, from_square: (usize, usize), to_square: (isize, isize), my_color: bool) {
+        if self.in_board((to_square.0, to_square.1)) {
+            if self.is_square_free((to_square.0 as usize, to_square.1 as usize)) || self.is_enemy_on_square((to_square.0 as usize, to_square.1 as usize), my_color) {
+                moves.push([(from_square.0, from_square.1), (to_square.0 as usize, to_square.1 as usize)]);
+            }
+        }
+    }
+
+    fn generate_sliding_moves(&self, from_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
+        if let Some(start_piece) = self.board[from_square.0][from_square.1] {
+            let my_color: bool = start_piece.color;
             let mut moves: Vec<[(usize, usize); 2]> = vec![];
 
             let dirs: Vec<(isize, isize)> = match start_piece.piece_type {
@@ -101,16 +106,16 @@ impl Board {
 
             for dir in dirs {
                 for dist in 1..8 {
-                    let nrow = start_square.0 as isize + dist * dir.0;
-                    let ncol = start_square.1 as isize + dist * dir.1;
+                    let nrow = from_square.0 as isize + dist * dir.0;
+                    let ncol = from_square.1 as isize + dist * dir.1;
                     if self.in_board((nrow, ncol)) {
                         if let Some(piece) = self.board[nrow as usize][ncol as usize] {
-                            if piece.color == my_col { break; } else { 
-                                moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]); 
+                            if piece.color == my_color { break; } else { 
+                                moves.push([(from_square.0, from_square.1), (nrow as usize, ncol as usize)]); 
                                 break;
                             }
                         } else {
-                            moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]);
+                            moves.push([(from_square.0, from_square.1), (nrow as usize, ncol as usize)]);
                         }
                     } else { break; }
                 }
@@ -120,56 +125,90 @@ impl Board {
         None
     }
 
-    pub fn generate_knight_moves(&self, start_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
-        if let Some(start_piece) = self.board[start_square.0][start_square.1] {
-            let my_col = start_piece.color;
+    fn generate_knight_moves(&self, from_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
+        if let Some(start_piece) = self.board[from_square.0][from_square.1] {
+            let my_color = start_piece.color;
             let mut moves: Vec<[(usize, usize); 2]> = vec![];
             let offsets = [(2, 1), (1, 2)];
             let faktors = [(1, 1), (-1isize, 1), (1, -1isize), (-1isize, -1isize)];
             
             for offset in offsets {
                 for faktor in faktors {
-                    let nrow = start_square.0 as isize + offset.0 as isize * faktor.0;
-                    let ncol = start_square.1 as isize + offset.1 as isize * faktor.1;
+                    let nrow = from_square.0 as isize + offset.0 as isize * faktor.0;
+                    let ncol = from_square.1 as isize + offset.1 as isize * faktor.1;
                     
-                    if self.in_board((nrow, ncol)) {
-                        if self.is_square_free((nrow as usize, ncol as usize), my_col) {
-                            moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]);
+                    self.add_move_to_moves(&mut moves, from_square, (nrow, ncol), my_color);
+                }
+            }
+            return Some(moves);
+        }
+        None
+    }
+
+    fn generate_king_moves(&self, from_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
+        if let Some(start_piece) = self.board[from_square.0][from_square.1] {
+            let my_color: bool = start_piece.color;
+            let mut moves: Vec<[(usize, usize); 2]> = vec![];
+
+            for dir in [(-1isize, 0), (0, 1), (1, 0), (0, -1isize), (-1isize, -1isize), (-1isize, 1), (1, 1), (1, -1isize)] {
+                let nrow = from_square.0 as isize + dir.0;
+                let ncol = from_square.1 as isize + dir.1;
+                
+                self.add_move_to_moves(&mut moves, from_square, (nrow, ncol), my_color);
+            }
+            return Some(moves);
+        }
+        None
+    }
+
+    fn generate_pawn_moves(&self, from_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
+        if let Some(start_piece) = self.board[from_square.0][from_square.1] {
+            let my_color = start_piece.color;
+            let dir: (isize, isize) = if my_color { (-1, 0) } else { (1, 0) };
+            let mut moves: Vec<[(usize, usize); 2]> = vec![];
+
+            // one step forward
+            let nrow = from_square.0 as isize + dir.0;
+            let ncol = from_square.1 as isize + dir.1;
+            let mut step1_free = false;
+            if self.in_board((nrow, ncol)) {
+                let target = (nrow as usize, ncol as usize);
+                if self.is_square_free(target) {
+                    moves.push([from_square, target]);
+                    step1_free = true;
+                }
+            }
+
+            // capture diagonal
+            for col_offset in [-1isize, 1isize] {
+                let drow = from_square.0 as isize + dir.0;
+                let dcol = from_square.1 as isize + col_offset;
+                if self.in_board((drow, dcol)) {
+                    let target = (drow as usize, dcol as usize);
+                    if self.is_enemy_on_square(target, my_color) {
+                        moves.push([from_square, target]);
+                    }
+                }
+            }
+
+            // move 2 steps forward
+            if step1_free {
+                let start_row = if my_color { 6 } else { 1 };
+                if from_square.0 == start_row {
+                    let nrow2 = from_square.0 as isize + dir.0 * 2;
+                    let ncol2 = from_square.1 as isize + dir.1;
+                    if self.in_board((nrow2, ncol2)) {
+                        let target2 = (nrow2 as usize, ncol2 as usize);
+                        if self.is_square_free(target2) {
+                            moves.push([from_square, target2]);
                         }
                     }
                 }
             }
+
             return Some(moves);
         }
         None
-    }
-
-    pub fn generate_king_moves(&self, start_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
-        if let Some(start_piece) = self.board[start_square.0][start_square.1] {
-            let my_col: bool = start_piece.color;
-            let mut moves: Vec<[(usize, usize); 2]> = vec![];
-
-            for dir in [(-1isize, 0), (0, 1), (1, 0), (0, -1isize), (-1isize, -1isize), (-1isize, 1), (1, 1), (1, -1isize)] {
-                let nrow = start_square.0 as isize + dir.0;
-                let ncol = start_square.1 as isize + dir.1;
-                if self.in_board((nrow, ncol)) {
-                    if self.is_square_free((nrow as usize, ncol as usize), my_col) {
-                        moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]);
-                    }
-                }
-            }
-            return Some(moves);
-        }
-        None
-    }
-
-    pub fn generate_pawn_moves(&self, start_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
-        if let Some(start_piece) = self.board[start_square.0][start_square.1] {
-            let my_col = start_piece.color;
-            let mut moves: Vec<[(usize, usize); 2]> = vec![];
-        }
-        // todo
-        Some(vec![[(4, 5), (5, 5)], [(6, 6), (7, 7)]])
     }
 
     pub fn generate_pseudo_moves(&self, color: bool) -> Option<Vec<[(usize, usize); 2]>> {
