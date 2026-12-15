@@ -80,8 +80,8 @@ impl Board {
         row < 8 && col < 8 && row >= 0 && col >= 0
     }
 
-    pub fn generate_sliding_moves(&self, square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
-        if let Some(start_piece) = self.board[square.0][square.1] {
+    pub fn generate_sliding_moves(&self, start_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
+        if let Some(start_piece) = self.board[start_square.0][start_square.1] {
             let my_col: bool = start_piece.color;
             let mut moves: Vec<[(usize, usize); 2]> = vec![];
 
@@ -94,18 +94,66 @@ impl Board {
 
             for dir in dirs {
                 for dist in 1..8 {
-                    let nrow = square.0 as isize + dist * dir.0;
-                    let ncol = square.1 as isize + dist * dir.1;
+                    let nrow = start_square.0 as isize + dist * dir.0;
+                    let ncol = start_square.1 as isize + dist * dir.1;
                     if self.in_board(nrow, ncol) {
                         if let Some(piece) = self.board[nrow as usize][ncol as usize] {
                             if piece.color == my_col { break; } else { 
-                                moves.push([(square.0, square.1), (nrow as usize, ncol as usize)]); 
+                                moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]); 
                                 break;
                             }
                         } else {
-                            moves.push([(square.0, square.1), (nrow as usize, ncol as usize)]);
+                            moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]);
                         }
                     } else { break; }
+                }
+            }
+            return Some(moves);
+        }
+        None
+    }
+
+    pub fn generate_knight_moves(&self, start_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
+        if let Some(start_piece) = self.board[start_square.0][start_square.1] {
+            let my_col = start_piece.color;
+            let mut moves: Vec<[(usize, usize); 2]> = vec![];
+            let offsets = [(2, 1), (1, 2)];
+            let faktors = [(1, 1), (-1isize, 1), (1, -1isize), (-1isize, -1isize)];
+            
+            for offset in offsets {
+                for faktor in faktors {
+                    let nrow = start_square.0 as isize + offset.0 as isize * faktor.0;
+                    let ncol = start_square.1 as isize + offset.1 as isize * faktor.1;
+                    
+                    if self.in_board(nrow, ncol) {
+                        if let Some(piece) = self.board[nrow as usize][ncol as usize] {
+                            if piece.color == my_col { continue; }
+                        }
+                        moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]);
+                    }
+                }
+            }
+            return Some(moves);
+        }
+        None
+    }
+
+    pub fn generate_king_moves(&self, start_square: (usize, usize)) -> Option<Vec<[(usize, usize); 2]>> {
+        if let Some(start_piece) = self.board[start_square.0][start_square.1] {
+            let my_col: bool = start_piece.color;
+            let mut moves: Vec<[(usize, usize); 2]> = vec![];
+
+            for dir in [(-1isize, 0), (0, 1), (1, 0), (0, -1isize), (-1isize, -1isize), (-1isize, 1), (1, 1), (1, -1isize)] {
+                let nrow = start_square.0 as isize + dir.0;
+                let ncol = start_square.1 as isize + dir.1;
+                if self.in_board(nrow, ncol) {
+                    if let Some(piece) = self.board[nrow as usize][ncol as usize] {
+                        if piece.color == my_col { continue; } else {
+                            moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]);
+                        }
+                    } else {
+                        moves.push([(start_square.0, start_square.1), (nrow as usize, ncol as usize)]);
+                    }
                 }
             }
             return Some(moves);
