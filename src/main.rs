@@ -2,11 +2,6 @@ fn main() {
     const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     let mut board = Board::new();
     board.from_fen(START_FEN);
-    board.print_board();
-}
-
-struct Board {
-    board: [[Option<Piece>; 8]; 8],
 }
 
 #[derive(Copy, Clone)]
@@ -16,7 +11,7 @@ struct Piece {
 }
 
 impl Piece {
-    pub fn from_color_and_type(color: bool, piece_type: char) -> Piece {
+     fn from_color_and_type(color: bool, piece_type: char) -> Piece {
         Piece {
             color: color,
             piece_type: piece_type
@@ -24,18 +19,30 @@ impl Piece {
     }
 }
 
+#[derive(Clone)]
+struct Board {
+    board: [[Option<Piece>; 8]; 8],
+    move_stack: Vec<[(usize, usize); 2]>,
+    turn: bool,
+}
+
 impl Board {
-    pub fn new() -> Board {
+     fn new() -> Board {
         Board {
             board: [[None; 8]; 8],
+            move_stack: vec![],
+            turn: true,
         }
     }
 
-    pub fn from_fen(&mut self, fen: &str) {
+     fn from_fen(&mut self, fen: &str) {
         self.board = [[None; 8]; 8];
         let parts: Vec<&str> = fen.split(' ').collect();
+        self.turn = parts[1] == "w";
+
         let pieces: &str = parts[0];
         let rows: Vec<&str> = pieces.split('/').collect();
+
         
         for (row_idx, row) in rows.iter().enumerate() {
             let mut col_idx: usize = 0;
@@ -51,7 +58,7 @@ impl Board {
         }
     }
 
-    pub fn print_board(&self) {
+     fn print_board(&self) {
         for row in self.board {
             for square in row {
                 if let Some(piece) = square {
@@ -84,11 +91,46 @@ impl Board {
         square.0 < 8 && square.1 < 8 && square.0 >= 0 && square.1 >= 0
     }
 
+    fn in_check(&self, color: bool) -> bool {
+        let mut king_square: Option<(usize, usize)> = None;
+        for (row_idx, row) in self.board.iter().enumerate() {
+            for (col_idx, square) in row.iter().enumerate() {
+                if let Some(piece) = square {
+                    if piece.color == color && piece.piece_type == 'k' {
+                        king_square = Some((row_idx, col_idx));
+                    }
+                }
+            }
+        }
+
+        if let Some(king_square) = king_square {
+            for m in self.generate_pseudo_moves(!color).unwrap_or_default() {
+                if m[1] == king_square { return true; }
+            }
+        }
+        false
+    }
+
     fn add_move_to_moves(&self, moves: &mut Vec<[(usize, usize); 2]>, from_square: (usize, usize), to_square: (isize, isize), my_color: bool) {
         if self.in_board((to_square.0, to_square.1)) {
             if self.is_square_free((to_square.0 as usize, to_square.1 as usize)) || self.is_enemy_on_square((to_square.0 as usize, to_square.1 as usize), my_color) {
                 moves.push([(from_square.0, from_square.1), (to_square.0 as usize, to_square.1 as usize)]);
             }
+        }
+    }
+
+    fn do_move(&mut self, from: (usize, usize), to: (usize, usize)) {
+        self.board[to.0][to.1] = self.board[from.0][from.1];
+        self.board[from.0][from.1] = None;
+        self.move_stack.push([from, to]);
+        self.turn = !self.turn;
+    }
+
+    fn undo_move(&mut self) {
+        if let Some(last_move) = self.move_stack.pop() {
+            self.board[last_move[0].0][last_move[0].1] = self.board[last_move[1].0][last_move[1].1];
+            self.board[last_move[1].0][last_move[1].1] = None;
+            self.turn = !self.turn;
         }
     }
 
@@ -211,7 +253,7 @@ impl Board {
         None
     }
 
-    pub fn generate_pseudo_moves(&self, color: bool) -> Option<Vec<[(usize, usize); 2]>> {
+    fn generate_pseudo_moves(&self, color: bool) -> Option<Vec<[(usize, usize); 2]>> {
         let mut moves: Vec<[(usize, usize); 2]> = vec![];
         for (row_idx, row) in self.board.iter().enumerate() {
             for (col_idx, square) in row.iter().enumerate() {
@@ -229,5 +271,19 @@ impl Board {
             }
         }
         if !moves.is_empty() { Some(moves) } else { None }
+    }
+
+    fn generate_legal_moves(&self, color: bool) -> Vec<[(usize, usize); 2]> {
+        let pseudo_moves = self.generate_pseudo_moves(color).unwrap_or_default();
+        let mut legal_moves: Vec<[(usize, usize); 2]> = vec![];
+
+        for m in pseudo_moves {
+            let mut test_board = self.clone();
+            test_board.do_move(m[0], m[1]);
+            if !test_board.in_check(color) {
+                legal_moves.push(m)
+            }
+        }
+        legal_moves
     }
 }
