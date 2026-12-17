@@ -14,6 +14,11 @@ fn main() {
             break;
         }
 
+        if line == "u" {
+            board.undo_move();
+            continue;
+        }
+
         let (a, b) = line.split_once(';').unwrap();
         let mut na = a.split(',').map(|n| n.trim().parse::<usize>().unwrap());
         let mut nb = b.split(',').map(|n| n.trim().parse::<usize>().unwrap());
@@ -46,14 +51,16 @@ struct Move {
     from: (usize, usize),
     to: (usize, usize),
     captured_piece: Option<Piece>,
+    prev_en_passant: Option<(usize, usize)>
 }
 
 impl Move {
-    fn from(from: (usize, usize), to: (usize, usize), captured: Option<Piece>) -> Move {
+    fn from(from: (usize, usize), to: (usize, usize), captured: Option<Piece>, prev_en_passant: Option<(usize, usize)>) -> Move {
         Move {
-            from,
-            to,
+            from: from,
+            to: to,
             captured_piece: captured,
+            prev_en_passant: prev_en_passant,
         }
     }
 }
@@ -63,6 +70,7 @@ struct Board {
     board: [[Option<Piece>; 8]; 8],
     move_stack: Vec<Move>,
     turn: bool,
+    en_passant: Option<(usize, usize)>,
 }
 
 impl Board {
@@ -71,12 +79,14 @@ impl Board {
             board: [[None; 8]; 8],
             move_stack: vec![],
             turn: true,
+            en_passant: None,
         }
     }
 
     fn from_fen(&mut self, fen: &str) {
         self.board = [[None; 8]; 8];
         let parts: Vec<&str> = fen.split(' ').collect();
+        self.en_passant = None;
         self.turn = parts[1] == "w";
 
         let pieces: &str = parts[0];
@@ -158,38 +168,57 @@ impl Board {
         self.is_color_in_check(self.turn)
     }
 
-    fn add_move_to_moves(
-        &self,
-        moves: &mut Vec<Move>,
-        from_square: (usize, usize),
-        to_square: (isize, isize),
-        my_color: bool,
-    ) {
+    fn add_move_to_moves(&self, moves: &mut Vec<Move>, from_square: (usize, usize), to_square: (isize, isize), my_color: bool) {
         if self.in_board((to_square.0, to_square.1)) {
             let to_square = (to_square.0 as usize, to_square.1 as usize);
             if self.is_square_free(to_square) || self.is_enemy_on_square(to_square, my_color) {
-                moves.push(Move::from(
-                    from_square,
-                    to_square,
-                    self.board[to_square.0][to_square.1],
-                ));
+                moves.push(Move::from(from_square, to_square, self.board[to_square.0][to_square.1], self.en_passant));
             }
         }
     }
 
     fn do_move(&mut self, from: (usize, usize), to: (usize, usize)) {
-        let captured_piece = self.board[to.0][to.1];
-        self.board[to.0][to.1] = self.board[from.0][from.1];
+        let piece = self.board[from.0][from.1];
+        let mut captured_piece = self.board[to.0][to.1];
+        
+        if let Some(p) = piece {
+            if p.piece_type == 'p' && from.1 != to.1 && captured_piece.is_none() {
+                captured_piece = self.board[from.0][to.1];
+                self.board[from.0][to.1] = None;
+            }
+        }
+        
+        self.board[to.0][to.1] = piece;
         self.board[from.0][from.1] = None;
-        self.move_stack.push(Move::from(from, to, captured_piece));
+        self.move_stack.push(Move::from(from, to, captured_piece, self.en_passant));
         self.turn = !self.turn;
+
+        self.en_passant = None;
+        if let Some(p) = piece {
+            if p.piece_type == 'p' && from.0.abs_diff(to.0) == 2 {
+                self.en_passant = Some(((from.0 + to.0) / 2, from.1));
+            }
+        }
     }
 
     fn undo_move(&mut self) {
         if let Some(last_move) = self.move_stack.pop() {
-            self.board[last_move.from.0][last_move.from.1] =
-                self.board[last_move.to.0][last_move.to.1];
-            self.board[last_move.to.0][last_move.to.1] = last_move.captured_piece;
+            let piece = self.board[last_move.to.0][last_move.to.1];
+            self.board[last_move.from.0][last_move.from.1] = piece;
+
+            if let Some(p) = piece {
+                if p.piece_type == 'p' && last_move.from.1 != last_move.to.1 && last_move.prev_en_passant == Some(last_move.to) {
+                    // en passant
+                    self.board[last_move.to.0][last_move.to.1] = None;
+                    self.board[last_move.from.0][last_move.to.1] = last_move.captured_piece;
+                } else {
+                    self.board[last_move.to.0][last_move.to.1] = last_move.captured_piece;
+                }
+            } else {
+                self.board[last_move.to.0][last_move.to.1] = last_move.captured_piece;
+            }
+
+            self.en_passant = last_move.prev_en_passant;
             self.turn = !self.turn;
         }
     }
@@ -202,16 +231,7 @@ impl Board {
             let dirs: Vec<(isize, isize)> = match start_piece.piece_type {
                 'r' => vec![(-1isize, 0), (0, 1), (1, 0), (0, -1isize)],
                 'b' => vec![(-1isize, -1isize), (-1isize, 1), (1, 1), (1, -1isize)],
-                'q' => vec![
-                    (-1isize, 0),
-                    (0, 1),
-                    (1, 0),
-                    (0, -1isize),
-                    (-1isize, -1isize),
-                    (-1isize, 1),
-                    (1, 1),
-                    (1, -1isize),
-                ],
+                'q' => vec![(-1isize, 0), (0, 1), (1, 0), (0, -1isize), (-1isize, -1isize), (-1isize, 1), (1, 1), (1, -1isize)],
                 _ => vec![],
             };
 
@@ -225,11 +245,11 @@ impl Board {
                             if piece.color == my_color {
                                 break;
                             } else {
-                                moves.push(Move::from(from_square, target, Some(piece)));
+                                moves.push(Move::from(from_square, target, Some(piece), self.en_passant));
                                 break;
                             }
                         } else {
-                            moves.push(Move::from(from_square, target, None));
+                            moves.push(Move::from(from_square, target, None, self.en_passant));
                         }
                     } else {
                         break;
@@ -299,7 +319,7 @@ impl Board {
             if self.in_board((nrow, ncol)) {
                 let target = (nrow as usize, ncol as usize);
                 if self.is_square_free(target) {
-                    moves.push(Move::from(from_square, target, None));
+                    moves.push(Move::from(from_square, target, None, self.en_passant));
                     step1_free = true;
                 }
             }
@@ -311,7 +331,12 @@ impl Board {
                 if self.in_board((nrow, ncol)) {
                     let target = (nrow as usize, ncol as usize);
                     if self.is_enemy_on_square(target, my_color) {
-                        moves.push(Move::from(from_square, target, self.board[target.0][target.1]));
+                        moves.push(Move::from(from_square, target, self.board[target.0][target.1], self.en_passant));
+                    } else if Some(target) == self.en_passant {
+                        let ep_pos = (from_square.0, target.1);
+                        if self.is_enemy_on_square(ep_pos, my_color) {
+                            moves.push(Move::from(from_square, target, self.board[ep_pos.0][ep_pos.1], self.en_passant));
+                        }
                     }
                 }
             }
@@ -325,7 +350,7 @@ impl Board {
                     if self.in_board((nrow2, ncol2)) {
                         let target2 = (nrow2 as usize, ncol2 as usize);
                         if self.is_square_free(target2) {
-                            moves.push(Move::from(from_square, target2, None));
+                            moves.push(Move::from(from_square, target2, None, self.en_passant));
                         }
                     }
                 }
